@@ -14,35 +14,19 @@ const TOASTS = [
   'За рідних: тих, хто поруч, і тих, хто далеко!',
 ]
 const inTg = !!WebApp.initData
-const room = new URLSearchParams(location.search).get('room') || WebApp.initDataUnsafe?.start_param || 'local'
-const KEY = `shots:${room}`
-const load = () => {
-  try { return JSON.parse(localStorage.getItem(KEY)) || [] } catch { return [] }
-}
-const save = (m) => {
-  try { localStorage.setItem(KEY, JSON.stringify(m)) } catch {}
-}
-const sort = (m) => [...m].sort((a, b) => b.count - a.count || a.id - b.id)
+const query = new URLSearchParams(location.search)
+const devUser = query.get('user') || '1' // діє лише при DEV_MODE=1
+const me = WebApp.initDataUnsafe?.user?.id || devUser
+const load = (k) => { try { return JSON.parse(localStorage.getItem(`${me}:${k}`)) } catch { return null } }
+const save = (k, v) => { try { localStorage.setItem(`${me}:${k}`, JSON.stringify(v)) } catch {} }
 
-// Та сама логіка, що на сервері, для режиму без бекенду
-function localApply(list, a) {
-  if (a.type === 'add') return [...list, { id: Date.now(), name: a.name, emoji: a.emoji, count: 0 }]
-  if (a.type === 'delete') return list.filter((m) => m.id !== a.id)
-  return list.map((m) => {
-    if (a.type === 'reset') return { ...m, count: 0 }
-    if (a.type === 'toast') return { ...m, count: m.count + 1 }
-    return m.id === a.id ? { ...m, count: Math.max(0, m.count + a.delta) } : m
-  })
-}
-
-async function api(body) {
-  const res = await fetch(`/api/rooms/${room}`, {
-    method: body ? 'POST' : 'GET',
-    headers: { 'Content-Type': 'application/json', 'X-Init-Data': WebApp.initData },
-    body: body && JSON.stringify(body),
-  })
-  if (!res.ok) throw new Error(res.status)
-  return res.json()
+async function api(path, method = 'GET', body) {
+  const headers = { 'Content-Type': 'application/json', 'X-Init-Data': WebApp.initData }
+  if (!inTg) headers['X-Dev-User-Id'] = devUser
+  const res = await fetch(`/api/${path}`, { method, headers, body: body && JSON.stringify(body) })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw Object.assign(new Error(typeof data.detail === 'string' ? data.detail : 'Помилка сервера'), { status: res.status })
+  return data
 }
 
 const ask = (text) => new Promise((done) =>
@@ -59,61 +43,60 @@ function Modal({ children, onClose }) {
   )
 }
 
-export default function App() {
-  const [members, setMembers] = useState(load)
-  const [bot, setBot] = useState('')
-  const [local, setLocal] = useState(false)
+function TableView({ id, back }) {
+  const [data, setData] = useState(() => load(id))
+  const [offline, setOffline] = useState(false)
+  const [link, setLink] = useState('')
   const [error, setError] = useState('')
   const [modal, setModal] = useState(null)
   const [name, setName] = useState('')
   const [emoji, setEmoji] = useState(EMOJIS[0])
   const version = useRef(0)
   const pending = useRef(0)
-  const synced = useRef(false)
 
-  const apply = (list) => { setMembers(sort(list)); save(list) }
-  const receive = (data) => { synced.current = true; setBot(data.bot); setError(''); apply(data.members) }
-
-  useEffect(() => {
-    WebApp.ready()
-    WebApp.expand()
-    if (inTg && WebApp.isVersionAtLeast('6.1')) {
-      WebApp.setHeaderColor('#0b192c')
-      WebApp.setBackgroundColor('#0b192c')
-    }
-  }, [])
+  const members = data?.members || []
+  const canEdit = !offline && ['owner', 'editor'].includes(data?.role)
+  const receive = (d) => { setData(d); save(id, d); setOffline(false) }
+  const fail = (e) => {
+    if (e.status === 403) { save(id, null); return back() }
+    if (!e.status) setOffline(true)
+    setError(e.status ? e.message : 'Немає зв’язку. Дані можуть бути застарілими.')
+  }
 
   useEffect(() => {
-    if (local) return
     const sync = async () => {
       const v = version.current
       try {
-        const data = await api()
-        if (v === version.current && !pending.current) receive(data)
-      } catch {
-        // поза Telegram без сервера працюємо лише на цьому пристрої
-        if (!inTg && !synced.current) setLocal(true)
-        else setError('Немає зв’язку. Показуємо останні збережені дані.')
-      }
+        const d = await api(`tables/${id}`)
+        if (v === version.current && !pending.current) { receive(d); setError('') }
+      } catch (e) { fail(e) }
     }
     sync()
     const timer = setInterval(sync, 3000)
     return () => clearInterval(timer)
-  }, [local])
+  }, [id])
 
-  async function act(action) {
-    buzz(action.type === 'toast' ? 'heavy' : 'light')
-    if (local) return apply(localApply(members, action))
+  async function request(path, method, body) {
     version.current++
     pending.current++
     try {
-      const data = await api(action)
-      if (pending.current === 1) receive(data)
-    } catch {
-      setError('Не збереглося. Перевірте зв’язок і спробуйте ще раз.')
-    } finally {
-      pending.current--
-    }
+      const d = await api(path, method, body)
+      if (pending.current === 1) receive(d)
+    } catch (e) { fail(e) } finally { pending.current-- }
+  }
+
+  function act(action) {
+    buzz(action.type === 'toast' ? 'heavy' : 'light')
+    return request(`tables/${id}/action`, 'POST', action)
+  }
+
+  async function invite(role) {
+    try {
+      const { token } = await api(`tables/${id}/invites`, 'POST', { role })
+      const url = data.bot ? `https://t.me/${data.bot}?start=inv_${token}` : `${location.origin}/?invite=${token}&user=2`
+      setLink(url)
+      if (inTg && data.bot) WebApp.openTelegramLink(`https://t.me/share/url?url=${encodeURIComponent(url)}`)
+    } catch (e) { fail(e) }
   }
 
   function plus(m, e) {
@@ -139,26 +122,23 @@ export default function App() {
   }
 
   const total = members.reduce((s, m) => s + m.count, 0)
-  const share = () => WebApp.openTelegramLink(
-    `https://t.me/share/url?url=${encodeURIComponent(`https://t.me/${bot}?start=${room}`)}&text=${encodeURIComponent('Приєднуйся до застілля 🥂')}`)
-
   return (
     <main className="mx-auto min-h-screen max-w-md px-4 pt-4 pb-36">
-      {Array.from({ length: 16 }, (_, i) => (
-        <span key={i} className="flake" aria-hidden="true"
-          style={{ left: `${(i * 37) % 100}%`, fontSize: 8 + (i % 4) * 4, animationDuration: `${9 + (i % 5) * 2}s`, animationDelay: `-${i}s` }}>❄</span>
-      ))}
+      <Snow />
+      <button onClick={back} className="relative py-2 text-amber-300">← Мої столи</button>
 
       <header className="relative text-center">
-        <h1 className="text-3xl text-amber-400" style={{ fontFamily: 'Lobster, cursive' }}>Новорічне застілля</h1>
+        <h1 className="text-3xl text-amber-400" style={{ fontFamily: 'Lobster, cursive' }}>{data?.title || 'Завантаження…'}</h1>
         <p className="mt-3 text-7xl font-extrabold tabular-nums">{total}</p>
         <p className="text-slate-300">чарок разом, приблизно {(total * 0.05).toFixed(2).replace('.', ',')} л</p>
-        {bot && inTg && (
-          <button onClick={share} className="mt-2 inline-flex items-center gap-2 p-2 text-amber-300">
-            <Share2 size={18} /> Запросити друзів
-          </button>
+        {data?.role === 'viewer' && <p className="mt-2 text-sm text-slate-300">👀 Тільки перегляд</p>}
+        {data?.role === 'owner' && (
+          <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
+            <button onClick={() => invite('editor')} className="rounded-xl border border-amber-400 p-3 text-amber-300">Запросити (може міняти)</button>
+            <button onClick={() => invite('viewer')} className="rounded-xl border border-white/20 p-3">Запросити (тільки перегляд)</button>
+          </div>
         )}
-        {local && <p className="mt-2 text-sm text-slate-400">Дані зберігаються лише на цьому пристрої</p>}
+        {link && <p className="mt-2 select-all break-all text-xs text-slate-300">{link}</p>}
         {error && <p role="alert" className="mt-2 text-sm text-red-300">{error}</p>}
       </header>
 
@@ -170,24 +150,24 @@ export default function App() {
               <span className="min-w-0 flex-1 truncate text-lg font-extrabold">
                 {m.count > 0 && ['🥇', '🥈', '🥉'][i]} {m.name}
               </span>
-              <button aria-label={`Видалити ${m.name}`} className="p-3 text-slate-400"
+              {canEdit && <button aria-label={`Видалити ${m.name}`} className="p-3 text-slate-400"
                 onClick={async () => (await ask(`Видалити ${m.name}?`)) && act({ type: 'delete', id: m.id })}>
                 <Trash2 size={18} />
-              </button>
+              </button>}
             </div>
             <div className="mt-2 flex items-center gap-3">
-              <button aria-label="Мінус одна" disabled={!m.count} onClick={() => act({ type: 'delta', id: m.id, delta: -1 })}
-                className="flex h-14 w-16 items-center justify-center rounded-xl bg-white/10 disabled:opacity-30"><Minus /></button>
+              {canEdit && <button aria-label="Мінус одна" disabled={!m.count} onClick={() => act({ type: 'delta', id: m.id, delta: -1 })}
+                className="flex h-14 w-16 items-center justify-center rounded-xl bg-white/10 disabled:opacity-30"><Minus /></button>}
               <span key={m.count} className="pop flex-1 text-center text-4xl font-extrabold tabular-nums text-amber-400">{m.count}</span>
-              <button aria-label="Плюс одна чарка" onClick={(e) => plus(m, e)}
-                className="flex h-14 w-24 items-center justify-center rounded-xl bg-red-600"><Plus size={30} /></button>
+              {canEdit && <button aria-label="Плюс одна чарка" onClick={(e) => plus(m, e)}
+                className="flex h-14 w-24 items-center justify-center rounded-xl bg-red-600"><Plus size={30} /></button>}
             </div>
           </li>
         ))}
       </ul>
       {!members.length && <p className="mt-8 text-center text-slate-300">За столом ще порожньо. Додайте першого учасника.</p>}
 
-      <div className="relative mt-4 flex gap-3">
+      {canEdit && <div className="relative mt-4 flex gap-3">
         <button onClick={() => setModal({ add: true })} className="flex h-14 flex-1 items-center justify-center gap-2 rounded-xl border border-amber-400 text-amber-300">
           <UserPlus size={20} /> Додати учасника
         </button>
@@ -195,15 +175,26 @@ export default function App() {
           onClick={async () => (await ask('Обнулити всі лічильники?')) && act({ type: 'reset' })}>
           <RotateCcw size={18} /> Скинути застілля
         </button>
-      </div>
+      </div>}
+      {data?.role === 'owner' && data.users.filter((u) => u.role !== 'owner').map((u) => (
+        <div key={u.id} className="relative mt-3 flex items-center gap-2 rounded-xl bg-[#10243d] p-3">
+          <span className="min-w-0 flex-1 truncate">{u.name}</span>
+          <select aria-label={`Роль: ${u.name}`} value={u.role} className="rounded-lg bg-[#0b192c] p-2"
+            onChange={(e) => request(`tables/${id}/users/${u.id}`, 'PATCH', { role: e.target.value })}>
+            <option value="editor">може міняти</option>
+            <option value="viewer">перегляд</option>
+          </select>
+          <button className="p-2 text-red-300" onClick={async () => (await ask(`Прибрати ${u.name} зі столу?`)) && request(`tables/${id}/users/${u.id}`, 'DELETE')}>Прибрати</button>
+        </div>
+      ))}
       <p className="mt-4 text-center text-sm text-slate-400">💧 Між тостами пийте воду й закушуйте</p>
 
-      <div className="fixed inset-x-0 bottom-0 bg-[#0b192c]/90 p-4" style={{ paddingBottom: 'max(1rem, env(safe-area-inset-bottom))' }}>
+      {canEdit && <div className="fixed inset-x-0 bottom-0 bg-[#0b192c]/90 p-4" style={{ paddingBottom: 'max(1rem, env(safe-area-inset-bottom))' }}>
         <button onClick={toast} disabled={!members.length}
           className="mx-auto flex h-16 w-full max-w-md items-center justify-center gap-2 rounded-2xl bg-amber-400 text-xl font-extrabold text-[#0b192c] disabled:opacity-40">
           <Wine /> Тост! (+1 всім)
         </button>
-      </div>
+      </div>}
 
       {modal?.toast && (
         <Modal onClose={() => setModal(null)}>
@@ -226,6 +217,63 @@ export default function App() {
           </form>
         </Modal>
       )}
+    </main>
+  )
+}
+
+function Snow() {
+  return Array.from({ length: 16 }, (_, i) => (
+    <span key={i} className="flake" aria-hidden="true"
+      style={{ left: `${(i * 37) % 100}%`, fontSize: 8 + (i % 4) * 4, animationDuration: `${9 + (i % 5) * 2}s`, animationDelay: `-${i}s` }}>❄</span>
+  ))
+}
+
+export default function App() {
+  const [open, setOpen] = useState(Number(query.get('table')) || null)
+  const [list, setList] = useState(() => load('list') || [])
+  const [title, setTitle] = useState('')
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    WebApp.ready()
+    WebApp.expand()
+    const token = query.get('invite')
+    if (token) api(`invites/${token}/accept`, 'POST').then((r) => setOpen(r.id)).catch((e) => setError(e.message))
+  }, [])
+
+  useEffect(() => {
+    if (!open) api('tables').then((l) => { setList(l); save('list', l) }).catch((e) => setError(e.message))
+  }, [open])
+
+  if (open) return <TableView key={open} id={open} back={() => setOpen(null)} />
+
+  async function create(e) {
+    e.preventDefault()
+    if (!title.trim()) return
+    try {
+      setOpen((await api('tables', 'POST', { title: title.trim() })).id)
+      setTitle('')
+    } catch (err) { setError(err.message) }
+  }
+
+  return (
+    <main className="mx-auto min-h-screen max-w-md px-4 pt-4">
+      <Snow />
+      <div className="relative">
+        <h1 className="text-center text-3xl text-amber-400" style={{ fontFamily: 'Lobster, cursive' }}>Мої столи</h1>
+        {error && <p role="alert" className="mt-2 text-center text-red-300">{error}</p>}
+        {list.map((t) => (
+          <button key={t.id} onClick={() => setOpen(t.id)} className="mt-3 flex w-full justify-between rounded-2xl bg-[#10243d] p-4 text-lg font-extrabold">
+            <span className="truncate">🎄 {t.title}</span>
+            <span className="text-sm text-slate-400">{{ owner: 'власник', editor: 'може міняти', viewer: 'перегляд' }[t.role]}</span>
+          </button>
+        ))}
+        {!list.length && <p className="mt-6 text-center text-slate-300">Столів ще немає. Створіть свій або відкрийте запрошення.</p>}
+        <form onSubmit={create} className="mt-6 space-y-3">
+          <input value={title} maxLength={40} onChange={(e) => setTitle(e.target.value)} placeholder="Назва столу" aria-label="Назва столу" className="h-14 w-full rounded-xl bg-white/10 px-4" />
+          <button className="h-14 w-full rounded-xl bg-red-600 font-extrabold">Створити стіл</button>
+        </form>
+      </div>
     </main>
   )
 }
