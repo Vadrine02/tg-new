@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import WebApp from '@twa-dev/sdk'
 import confetti from 'canvas-confetti'
 import Wheel from './Wheel.jsx'
+import Games from './Games.jsx'
 import { Minus, Plus, Trash2, RotateCcw, UserPlus, Share2, Wine } from 'lucide-react'
 
 const EMOJIS = ['🎅', '🤶', '🦌', '☃️', '🎄', '🍾', '🥂', '🧝', '🐧', '🎁']
@@ -49,6 +50,7 @@ function TableView({ id, back }) {
   const [offline, setOffline] = useState(false)
   const [link, setLink] = useState('')
   const [wheel, setWheel] = useState(false)
+  const [games, setGames] = useState(false)
   const [error, setError] = useState('')
   const [modal, setModal] = useState(null)
   const [name, setName] = useState('')
@@ -150,6 +152,12 @@ function TableView({ id, back }) {
       </button>
       {wheel && <Wheel members={members} canEdit={canEdit} storageKey={`${me}:wheel:${id}`} onClose={() => setWheel(false)}
         onPlus={(memberId) => act({ type: 'delta', id: memberId, delta: 1 })} />}
+
+      <button onClick={() => setGames(true)} disabled={!data} className="relative mt-3 h-14 w-full rounded-xl border border-amber-400 bg-[#10243d] text-lg font-extrabold text-amber-300 disabled:opacity-40">
+        🎲 Ігри
+      </button>
+      {games && <Games members={members} canEdit={canEdit} storageKey={`${me}:games:${id}`} onClose={() => setGames(false)}
+        onToast={toast} onPlus={(memberId) => act({ type: 'delta', id: memberId, delta: 1 })} />}
 
       <ul className="relative mt-5 space-y-3">
         {members.map((m, i) => (
