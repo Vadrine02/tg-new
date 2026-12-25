@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import WebApp from '@twa-dev/sdk'
 import confetti from 'canvas-confetti'
+import Wheel from './Wheel.jsx'
 import { Minus, Plus, Trash2, RotateCcw, UserPlus, Share2, Wine } from 'lucide-react'
 
 const EMOJIS = ['🎅', '🤶', '🦌', '☃️', '🎄', '🍾', '🥂', '🧝', '🐧', '🎁']
@@ -47,6 +48,7 @@ function TableView({ id, back }) {
   const [data, setData] = useState(() => load(id))
   const [offline, setOffline] = useState(false)
   const [link, setLink] = useState('')
+  const [wheel, setWheel] = useState(false)
   const [error, setError] = useState('')
   const [modal, setModal] = useState(null)
   const [name, setName] = useState('')
@@ -82,7 +84,8 @@ function TableView({ id, back }) {
     try {
       const d = await api(path, method, body)
       if (pending.current === 1) receive(d)
-    } catch (e) { fail(e) } finally { pending.current-- }
+      return true
+    } catch (e) { fail(e); return false } finally { pending.current-- }
   }
 
   function act(action) {
@@ -141,6 +144,12 @@ function TableView({ id, back }) {
         {link && <p className="mt-2 select-all break-all text-xs text-slate-300">{link}</p>}
         {error && <p role="alert" className="mt-2 text-sm text-red-300">{error}</p>}
       </header>
+
+      <button onClick={() => setWheel(true)} disabled={!data} className="relative mt-4 h-14 w-full rounded-xl border border-amber-400 bg-[#10243d] text-lg font-extrabold text-amber-300 disabled:opacity-40">
+        🎡 Хто п’є?
+      </button>
+      {wheel && <Wheel members={members} canEdit={canEdit} storageKey={`${me}:wheel:${id}`} onClose={() => setWheel(false)}
+        onPlus={(memberId) => act({ type: 'delta', id: memberId, delta: 1 })} />}
 
       <ul className="relative mt-5 space-y-3">
         {members.map((m, i) => (
