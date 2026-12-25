@@ -16,7 +16,7 @@ const haptic = (fn) => { try { fn(WebApp.HapticFeedback) } catch {} }
 // точка на колі: кут у градусах за годинниковою стрілкою від верху
 const point = (deg, r) => [r * Math.sin((deg * Math.PI) / 180), -r * Math.cos((deg * Math.PI) / 180)]
 
-export default function Wheel({ members, canEdit, onPlus, onClose, storageKey }) {
+export default function Wheel({ members, canEdit, onPlus, onClose, storageKey, drinkLabel }) {
   const sorted = () => [...members].sort((a, b) => a.id - b.id) // порядок не залежить від рахунку
   const [frozen, setFrozen] = useState(null) // склад фіксується на час оберту й результату
   const [result, setResult] = useState(null)
@@ -108,6 +108,7 @@ export default function Wheel({ members, canEdit, onPlus, onClose, storageKey })
           <button aria-label="Закрити" onClick={onClose} className="p-3"><X /></button>
         </div>
 
+        {canEdit && <p className="text-sm text-slate-300">Нараховується: {drinkLabel}</p>}
         {list.length < 2 ? (
           <p className="mt-8 text-slate-300">Додайте за стіл щонайменше двох людей, щоб крутити колесо.</p>
         ) : (

@@ -3,6 +3,7 @@ import WebApp from '@twa-dev/sdk'
 import confetti from 'canvas-confetti'
 import Wheel from './Wheel.jsx'
 import Games from './Games.jsx'
+import { DEFAULTS, DRINKS, Picker, Volumes } from './Drinks.jsx'
 import { Minus, Plus, Trash2, RotateCcw, UserPlus, Share2, Wine } from 'lucide-react'
 
 const EMOJIS = ['🎅', '🤶', '🦌', '☃️', '🎄', '🍾', '🥂', '🧝', '🐧', '🎁']
@@ -51,6 +52,9 @@ function TableView({ id, back }) {
   const [link, setLink] = useState('')
   const [wheel, setWheel] = useState(false)
   const [games, setGames] = useState(false)
+  const [pick, setPickState] = useState(() => load(`drink:${id}`) || { drink: 'vodka', ml: null })
+  const [sortBy, setSortBy] = useState('count')
+  const setPick = (p) => { setPickState(p); save(`drink:${id}`, p) }
   const [error, setError] = useState('')
   const [modal, setModal] = useState(null)
   const [name, setName] = useState('')
@@ -92,7 +96,8 @@ function TableView({ id, back }) {
 
   function act(action) {
     buzz(action.type === 'toast' ? 'heavy' : 'light')
-    return request(`tables/${id}/action`, 'POST', action)
+    const drink = ['delta', 'toast'].includes(action.type) ? { drink_key: pick.drink, ml } : {}
+    return request(`tables/${id}/action`, 'POST', { ...action, ...drink })
   }
 
   async function invite(role) {
@@ -127,6 +132,11 @@ function TableView({ id, back }) {
   }
 
   const total = members.reduce((s, m) => s + m.count, 0)
+  const totalMl = members.reduce((s, m) => s + (m.ml || 0), 0)
+  const volumes = data?.volumes || DEFAULTS
+  const ml = pick.ml ?? volumes[pick.drink]
+  const drinkLabel = `${DRINKS[pick.drink].label}, ${ml} мл`
+  const ranked = [...members].sort((a, b) => (b[sortBy] || 0) - (a[sortBy] || 0) || a.id - b.id)
   return (
     <main className="mx-auto min-h-screen max-w-md px-4 pt-4 pb-36">
       <Snow />
@@ -135,7 +145,7 @@ function TableView({ id, back }) {
       <header className="relative text-center">
         <h1 className="text-3xl text-amber-400" style={{ fontFamily: 'Lobster, cursive' }}>{data?.title || 'Завантаження…'}</h1>
         <p className="mt-3 text-7xl font-extrabold tabular-nums">{total}</p>
-        <p className="text-slate-300">чарок разом, приблизно {(total * 0.05).toFixed(2).replace('.', ',')} л</p>
+        <p className="text-slate-300">порцій разом, {(totalMl / 1000).toFixed(2).replace('.', ',')} л</p>
         {data?.role === 'viewer' && <p className="mt-2 text-sm text-slate-300">👀 Тільки перегляд</p>}
         {data?.role === 'owner' && (
           <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
@@ -150,22 +160,30 @@ function TableView({ id, back }) {
       <button onClick={() => setWheel(true)} disabled={!data} className="relative mt-4 h-14 w-full rounded-xl border border-amber-400 bg-[#10243d] text-lg font-extrabold text-amber-300 disabled:opacity-40">
         🎡 Хто п’є?
       </button>
-      {wheel && <Wheel members={members} canEdit={canEdit} storageKey={`${me}:wheel:${id}`} onClose={() => setWheel(false)}
+      {wheel && <Wheel drinkLabel={drinkLabel} members={members} canEdit={canEdit} storageKey={`${me}:wheel:${id}`} onClose={() => setWheel(false)}
         onPlus={(memberId) => act({ type: 'delta', id: memberId, delta: 1 })} />}
 
       <button onClick={() => setGames(true)} disabled={!data} className="relative mt-3 h-14 w-full rounded-xl border border-amber-400 bg-[#10243d] text-lg font-extrabold text-amber-300 disabled:opacity-40">
         🎲 Ігри
       </button>
-      {games && <Games members={members} canEdit={canEdit} storageKey={`${me}:games:${id}`} onClose={() => setGames(false)}
+      {games && <Games drinkLabel={drinkLabel} members={members} canEdit={canEdit} storageKey={`${me}:games:${id}`} onClose={() => setGames(false)}
         onToast={toast} onPlus={(memberId) => act({ type: 'delta', id: memberId, delta: 1 })} />}
 
-      <ul className="relative mt-5 space-y-3">
-        {members.map((m, i) => (
+      {canEdit && <Picker pick={pick} setPick={setPick} ml={ml} />}
+      {canEdit && <Volumes volumes={volumes} onSave={(v) => request(`tables/${id}/drink-volumes`, 'PATCH', { volumes: v })} />}
+      <div className="relative mt-4 grid grid-cols-2 gap-2">
+        {[['count', 'Порції'], ['ml', 'Мілілітри']].map(([k, label]) => (
+          <button key={k} aria-pressed={sortBy === k} onClick={() => setSortBy(k)} className={`rounded-lg p-2 ${sortBy === k ? 'bg-amber-400 text-[#0b192c]' : 'bg-white/10'}`}>{label}</button>
+        ))}
+      </div>
+
+      <ul className="relative mt-3 space-y-3">
+        {ranked.map((m, i) => (
           <li key={m.id} className={`rounded-2xl border p-3 ${i === 0 && m.count ? 'border-amber-400 bg-[#1b2c3d]' : 'border-white/10 bg-[#10243d]'}`}>
             <div className="flex items-center gap-3">
               <span className="text-4xl">{m.emoji}</span>
               <span className="min-w-0 flex-1 truncate text-lg font-extrabold">
-                {m.count > 0 && ['🥇', '🥈', '🥉'][i]} {m.name}
+                {m[sortBy] > 0 && ['🥇', '🥈', '🥉'][i]} {m.name}
               </span>
               {canEdit && <button aria-label={`Видалити ${m.name}`} className="p-3 text-slate-400"
                 onClick={async () => (await ask(`Видалити ${m.name}?`)) && act({ type: 'delete', id: m.id })}>
@@ -173,9 +191,9 @@ function TableView({ id, back }) {
               </button>}
             </div>
             <div className="mt-2 flex items-center gap-3">
-              {canEdit && <button aria-label="Мінус одна" disabled={!m.count} onClick={() => act({ type: 'delta', id: m.id, delta: -1 })}
+              {canEdit && <button aria-label="Мінус одна" disabled={!m.drinks?.[pick.drink]} onClick={() => act({ type: 'delta', id: m.id, delta: -1 })}
                 className="flex h-14 w-16 items-center justify-center rounded-xl bg-white/10 disabled:opacity-30"><Minus /></button>}
-              <span key={m.count} className="pop flex-1 text-center text-4xl font-extrabold tabular-nums text-amber-400">{m.count}</span>
+              <span key={m.count} className="pop flex-1 text-center text-2xl font-extrabold tabular-nums text-amber-400">{m.count} порц.<small className="block text-sm text-slate-300">{m.ml || 0} мл{m.water ? ` · 💧${m.water}` : ''}</small></span>
               {canEdit && <button aria-label="Плюс одна чарка" onClick={(e) => plus(m, e)}
                 className="flex h-14 w-24 items-center justify-center rounded-xl bg-red-600"><Plus size={30} /></button>}
             </div>
@@ -188,7 +206,7 @@ function TableView({ id, back }) {
         <button onClick={() => setModal({ add: true })} className="flex h-14 flex-1 items-center justify-center gap-2 rounded-xl border border-amber-400 text-amber-300">
           <UserPlus size={20} /> Додати учасника
         </button>
-        <button disabled={!total} className="flex h-14 items-center gap-2 rounded-xl px-3 text-slate-300 disabled:opacity-30"
+        <button disabled={!members.some((m) => m.count || m.water)} className="flex h-14 items-center gap-2 rounded-xl px-3 text-slate-300 disabled:opacity-30"
           onClick={async () => (await ask('Обнулити всі лічильники?')) && act({ type: 'reset' })}>
           <RotateCcw size={18} /> Скинути застілля
         </button>
@@ -209,7 +227,7 @@ function TableView({ id, back }) {
       {canEdit && <div className="fixed inset-x-0 bottom-0 bg-[#0b192c]/90 p-4" style={{ paddingBottom: 'max(1rem, env(safe-area-inset-bottom))' }}>
         <button onClick={toast} disabled={!members.length}
           className="mx-auto flex h-16 w-full max-w-md items-center justify-center gap-2 rounded-2xl bg-amber-400 text-xl font-extrabold text-[#0b192c] disabled:opacity-40">
-          <Wine /> Тост! (+1 всім)
+          <Wine /> Тост! (+1 всім) · {ml} мл
         </button>
       </div>}
 

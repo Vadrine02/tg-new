@@ -197,6 +197,7 @@ export default function Games({ storageKey, onClose, ...props }) {
           <h2 className="text-2xl font-extrabold text-amber-400">🎲 Ігри</h2>
           <button aria-label="Закрити" onClick={onClose} className="p-3"><X /></button>
         </div>
+        {props.canEdit && <p className="text-sm text-slate-300">Нараховується: {props.drinkLabel}</p>}
         <div className="grid grid-cols-2 gap-2">
           <button className={tab === 'spy' ? red : ghost} onClick={() => setTab('spy')}>🕵️ Шпигун</button>
           <button className={tab === 'bets' ? red : ghost} onClick={() => setTab('bets')}>🕛 Ставки на 00:00</button>
