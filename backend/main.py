@@ -1,7 +1,7 @@
 import asyncio, hashlib, hmac, json, os, re, secrets, time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import parse_qsl
 
 from aiogram import Bot, Dispatcher
@@ -11,7 +11,9 @@ from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from sqlalchemy import BigInteger, ForeignKey, UniqueConstraint, case, create_engine, delete, select, update
+from sqlalchemy import (JSON, BigInteger, ForeignKey, UniqueConstraint, create_engine, delete,
+                        func, inspect, select, text, update)
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 load_dotenv()
@@ -20,6 +22,9 @@ WEBAPP_URL = os.getenv("WEBAPP_URL", "").rstrip("/")
 DEV = os.getenv("DEV_MODE") == "1"
 db_url = os.getenv("DATABASE_URL", "sqlite:///./shots.db")
 db_url = re.sub(r"^postgres(ql)?://", "postgresql+psycopg://", db_url)
+DEFAULTS = {"vodka": 50, "wine": 150, "beer": 500, "cocktail": 100, "water": 0}
+Drink = Literal["vodka", "wine", "beer", "cocktail", "water"]
+Ml = Annotated[int, Field(ge=0, le=1500)]
 engine = create_engine(db_url, pool_pre_ping=True)
 bot_username = ""
 
@@ -34,6 +39,7 @@ class Table(Base):
     code: Mapped[str] = mapped_column(unique=True)
     title: Mapped[str]
     owner_id: Mapped[int] = mapped_column(BigInteger)
+    drink_volumes_ml: Mapped[dict | None] = mapped_column(JSON().with_variant(JSONB, "postgresql"))
 
 
 class TableMember(Base):
@@ -65,7 +71,30 @@ class Member(Base):
     count: Mapped[int] = mapped_column(default=0)
 
 
-Base.metadata.create_all(engine)
+class Pour(Base):
+    """Одна порція: мл фіксуються в момент нарахування."""
+    __tablename__ = "pours"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    member_id: Mapped[int] = mapped_column(ForeignKey("counters.id"), index=True)
+    drink_key: Mapped[str]
+    ml: Mapped[int]
+
+
+def migrate():
+    Base.metadata.create_all(engine)
+    if "drink_volumes_ml" not in {c["name"] for c in inspect(engine).get_columns("tables")}:
+        kind = "JSONB" if engine.dialect.name == "postgresql" else "JSON"
+        with engine.begin() as conn:
+            conn.execute(text(f"ALTER TABLE tables ADD COLUMN drink_volumes_ml {kind}"))
+    # старі лічильники стають порціями горілки по 50 мл
+    with Session(engine) as db:
+        for m in db.scalars(select(Member).where(Member.count > 0).with_for_update()):
+            db.add_all([Pour(member_id=m.id, drink_key="vodka", ml=50) for _ in range(m.count)])
+            m.count = 0
+        db.commit()
+
+
+migrate()
 dp = Dispatcher()
 
 
@@ -154,6 +183,16 @@ class Action(BaseModel):
     delta: Literal[-1, 1] = 1
     name: str = Field("", max_length=30)
     emoji: str = Field("🎅", max_length=8)
+    drink_key: Drink = "vodka"
+    ml: Ml | None = None
+
+
+class Volumes(BaseModel):
+    volumes: dict[Drink, Ml]
+
+
+def volumes_of(t: Table) -> dict:
+    return {**DEFAULTS, **(t.drink_volumes_ml or {})}
 
 
 class NewTable(BaseModel):
@@ -166,14 +205,26 @@ class Role(BaseModel):
 
 def state(db: Session, table_id: int, user_id: int):
     me = membership(db, table_id, user_id)
-    rows = db.scalars(select(Member).where(Member.table_id == table_id)
-                      .order_by(Member.count.desc(), Member.id))
+    stats = {m.id: {"id": m.id, "name": m.name, "emoji": m.emoji, "count": 0, "ml": 0, "water": 0, "drinks": {}}
+             for m in db.scalars(select(Member).where(Member.table_id == table_id).order_by(Member.id))}
+    rows = db.execute(select(Pour.member_id, Pour.drink_key, func.count(), func.sum(Pour.ml))
+                      .join(Member, Member.id == Pour.member_id).where(Member.table_id == table_id)
+                      .group_by(Pour.member_id, Pour.drink_key))
+    for member_id, key, n, ml in rows:
+        m = stats[member_id]
+        m["drinks"][key] = n
+        if key == "water":  # вода не йде в рейтинг
+            m["water"] += n
+        else:
+            m["count"] += n
+            m["ml"] += ml
     users = db.scalars(select(TableMember).where(TableMember.table_id == table_id)) if me.role == "owner" else []
     return {
         "title": db.get(Table, table_id).title,
+        "volumes": volumes_of(db.get(Table, table_id)),
         "role": me.role,
         "bot": bot_username,
-        "members": [{"id": m.id, "name": m.name, "emoji": m.emoji, "count": m.count} for m in rows],
+        "members": list(stats.values()),
         "users": [{"id": u.user_id, "name": u.name, "role": u.role} for u in users],
     }
 
@@ -209,20 +260,36 @@ def act(table_id: int, a: Action, user=Depends(auth)):
     here = Member.table_id == table_id
     with Session(engine) as db:
         membership(db, table_id, user[0], "owner", "editor")
+        ml = a.ml if a.ml is not None else volumes_of(db.get(Table, table_id))[a.drink_key]
+        ids = select(Member.id).where(here)
         if a.type == "add":
             if not a.name.strip():
                 raise HTTPException(422, "Вкажіть ім'я")
             db.add(Member(table_id=table_id, name=a.name.strip(), emoji=a.emoji))
         elif a.type == "delete":
+            db.execute(delete(Pour).where(Pour.member_id == a.id, Pour.member_id.in_(ids)))
             db.execute(delete(Member).where(here, Member.id == a.id))
         elif a.type == "reset":
-            db.execute(update(Member).where(here).values(count=0))
+            db.execute(delete(Pour).where(Pour.member_id.in_(ids)))
         elif a.type == "toast":
-            db.execute(update(Member).where(here).values(count=Member.count + 1))
-        else:
-            new = Member.count + a.delta
-            db.execute(update(Member).where(here, Member.id == a.id)
-                       .values(count=case((new < 0, 0), else_=new)))
+            db.add_all([Pour(member_id=i, drink_key=a.drink_key, ml=ml) for i in db.scalars(ids)])
+        elif db.scalar(ids.where(Member.id == a.id)):
+            if a.delta == 1:
+                db.add(Pour(member_id=a.id, drink_key=a.drink_key, ml=ml))
+            else:  # прибираємо останню порцію цього напою разом з її мл
+                last = select(func.max(Pour.id)).where(
+                    Pour.member_id == a.id, Pour.drink_key == a.drink_key).scalar_subquery()
+                db.execute(delete(Pour).where(Pour.id == last))
+        db.commit()
+        return state(db, table_id, user[0])
+
+
+@app.patch("/api/tables/{table_id}/drink-volumes")
+def set_volumes(table_id: int, body: Volumes, user=Depends(auth)):
+    with Session(engine) as db:
+        membership(db, table_id, user[0], "owner", "editor")
+        t = db.get(Table, table_id)
+        t.drink_volumes_ml = {**volumes_of(t), **body.volumes}
         db.commit()
         return state(db, table_id, user[0])
 
