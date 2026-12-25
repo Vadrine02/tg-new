@@ -205,19 +205,18 @@ class Role(BaseModel):
 
 def state(db: Session, table_id: int, user_id: int):
     me = membership(db, table_id, user_id)
-    stats = {m.id: {"id": m.id, "name": m.name, "emoji": m.emoji, "count": 0, "ml": 0, "water": 0, "drinks": {}}
+    stats = {m.id: {"id": m.id, "name": m.name, "emoji": m.emoji, "total_count": 0, "total_ml": 0,
+                    "drinks": {k: {"count": 0, "ml": 0} for k in DEFAULTS}}
              for m in db.scalars(select(Member).where(Member.table_id == table_id).order_by(Member.id))}
     rows = db.execute(select(Pour.member_id, Pour.drink_key, func.count(), func.sum(Pour.ml))
                       .join(Member, Member.id == Pour.member_id).where(Member.table_id == table_id)
                       .group_by(Pour.member_id, Pour.drink_key))
     for member_id, key, n, ml in rows:
         m = stats[member_id]
-        m["drinks"][key] = n
-        if key == "water":  # вода не йде в рейтинг
-            m["water"] += n
-        else:
-            m["count"] += n
-            m["ml"] += ml
+        m["drinks"][key] = {"count": n, "ml": ml}
+        if key != "water":  # вода не йде в загальний рахунок
+            m["total_count"] += n
+            m["total_ml"] += ml
     users = db.scalars(select(TableMember).where(TableMember.table_id == table_id)) if me.role == "owner" else []
     return {
         "title": db.get(Table, table_id).title,
