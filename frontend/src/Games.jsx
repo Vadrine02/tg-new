@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import WebApp from '@twa-dev/sdk'
 import confetti from 'canvas-confetti'
 import { X } from 'lucide-react'
+import { Backwards, HiLo, Photo } from './MoreGames.jsx'
 
 const WORDS = ['Олів’є', 'Ялинка', 'Салют', 'Мандарини', 'Вогник', 'Шампанське', 'Куранти', 'Сніговик']
 const QUESTIONS = ['Хто першим засне?', 'Чи впаде келих?', 'Чи буде салют за вікном?', 'Хто першим напише колишнім?', 'Чи доживе олів’є до ранку?']
@@ -199,12 +200,15 @@ export default function Games({ storageKey, onClose, ...props }) {
         </div>
         {props.canEdit && <p className="text-sm text-slate-300">Нараховується: {props.drinkLabel}</p>}
         <div className="grid grid-cols-2 gap-2">
-          <button className={tab === 'spy' ? red : ghost} onClick={() => setTab('spy')}>🕵️ Шпигун</button>
-          <button className={tab === 'bets' ? red : ghost} onClick={() => setTab('bets')}>🕛 Ставки на 00:00</button>
+          {[['spy', '🕵️ Шпигун'], ['bets', '🕛 Ставки на 00:00'], ['words', '🗣️ Слово навпаки'], ['photo', '📸 Фото-рулетка'], ['hilo', '🎲 Більше чи Менше']].map(([key, label]) => (
+            <button key={key} aria-pressed={tab === key} className={tab === key ? red : ghost} onClick={() => setTab(key)}>{label}</button>
+          ))}
         </div>
-        {tab === 'spy'
-          ? <Spy {...props} round={data.round} set={(v) => set('round', v)} />
-          : <Bets {...props} bets={data.bets} setBets={(v) => set('bets', v)} />}
+        {tab === 'spy' && <Spy {...props} round={data.round} set={(v) => set('round', v)} />}
+        {tab === 'bets' && <Bets {...props} bets={data.bets} setBets={(v) => set('bets', v)} />}
+        {tab === 'words' && <Backwards {...props} />}
+        {tab === 'photo' && <Photo {...props} />}
+        {tab === 'hilo' && <HiLo {...props} />}
       </div>
     </div>
   )
