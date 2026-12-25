@@ -148,6 +148,10 @@ def act(a: Action, room: str = Depends(check_room)):
         return state(db, room)
 
 
-dist = Path(__file__).parent.parent / "frontend" / "dist"
-if dist.exists():
+dist_candidates = [
+    Path(__file__).resolve().parent / "dist",
+    Path(__file__).resolve().parent.parent / "frontend" / "dist",
+]
+dist = next((p for p in dist_candidates if p.exists()), None)
+if dist:
     app.mount("/", StaticFiles(directory=dist, html=True))
