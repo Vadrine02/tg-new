@@ -54,6 +54,7 @@ function TableView({ id, back }) {
   const [games, setGames] = useState(false)
   const [pick, setPickState] = useState(() => load(`drink:${id}`) || { drink: 'vodka', ml: null })
   const [sortBy, setSortBy] = useState('count')
+  const [view, setView] = useState('all')
   const setPick = (p) => { setPickState(p); save(`drink:${id}`, p) }
   const [error, setError] = useState('')
   const [modal, setModal] = useState(null)
@@ -131,12 +132,17 @@ function TableView({ id, back }) {
     setModal(null)
   }
 
-  const total = members.reduce((s, m) => s + m.count, 0)
-  const totalMl = members.reduce((s, m) => s + (m.ml || 0), 0)
+  const total = members.reduce((s, m) => s + (m.total_count || 0), 0)
+  const totalMl = members.reduce((s, m) => s + (m.total_ml || 0), 0)
+  const stat = (m, key) => key === 'all'
+    ? { count: m.total_count || 0, ml: m.total_ml || 0 }
+    : { count: m.drinks?.[key]?.count || 0, ml: m.drinks?.[key]?.ml || 0 }
+  const icon = (key) => DRINKS[key].label.split(' ')[0]
+  const text = (v) => `${v.count} порц. · ${v.ml} мл`
   const volumes = data?.volumes || DEFAULTS
   const ml = pick.ml ?? volumes[pick.drink]
   const drinkLabel = `${DRINKS[pick.drink].label}, ${ml} мл`
-  const ranked = [...members].sort((a, b) => (b[sortBy] || 0) - (a[sortBy] || 0) || a.id - b.id)
+  const ranked = [...members].sort((a, b) => stat(b, view)[sortBy] - stat(a, view)[sortBy] || a.id - b.id)
   return (
     <main className="mx-auto min-h-screen max-w-md px-4 pt-4 pb-36">
       <Snow />
@@ -177,23 +183,41 @@ function TableView({ id, back }) {
         ))}
       </div>
 
+      <label className="relative mt-2 flex items-center gap-2">
+        Рейтинг:
+        <select value={view} onChange={(e) => setView(e.target.value)} className="h-11 flex-1 rounded-lg bg-[#10243d] px-3">
+          <option value="all">Всі разом</option>
+          {Object.entries(DRINKS).map(([k, d]) => <option key={k} value={k}>{d.label}</option>)}
+        </select>
+      </label>
+
       <ul className="relative mt-3 space-y-3">
         {ranked.map((m, i) => (
-          <li key={m.id} className={`rounded-2xl border p-3 ${i === 0 && m.count ? 'border-amber-400 bg-[#1b2c3d]' : 'border-white/10 bg-[#10243d]'}`}>
+          <li key={m.id} className={`rounded-2xl border p-3 ${i === 0 && stat(m, view)[sortBy] ? 'border-amber-400 bg-[#1b2c3d]' : 'border-white/10 bg-[#10243d]'}`}>
             <div className="flex items-center gap-3">
               <span className="text-4xl">{m.emoji}</span>
               <span className="min-w-0 flex-1 truncate text-lg font-extrabold">
-                {m[sortBy] > 0 && ['🥇', '🥈', '🥉'][i]} {m.name}
+                {stat(m, view)[sortBy] > 0 && ['🥇', '🥈', '🥉'][i]} {m.name}
               </span>
               {canEdit && <button aria-label={`Видалити ${m.name}`} className="p-3 text-slate-400"
                 onClick={async () => (await ask(`Видалити ${m.name}?`)) && act({ type: 'delete', id: m.id })}>
                 <Trash2 size={18} />
               </button>}
             </div>
+            <p className="flex flex-wrap gap-1 text-sm">
+              {Object.keys(DRINKS).filter((k) => stat(m, k).count > 0).map((k) => (
+                <span key={k} className="rounded-full bg-white/10 px-2 py-1">{icon(k)} {stat(m, k).count} ({stat(m, k).ml} мл)</span>
+              ))}
+            </p>
             <div className="mt-2 flex items-center gap-3">
-              {canEdit && <button aria-label="Мінус одна" disabled={!m.drinks?.[pick.drink]} onClick={() => act({ type: 'delta', id: m.id, delta: -1 })}
+              {canEdit && <button aria-label="Мінус одна" disabled={!stat(m, pick.drink).count} onClick={() => act({ type: 'delta', id: m.id, delta: -1 })}
                 className="flex h-14 w-16 items-center justify-center rounded-xl bg-white/10 disabled:opacity-30"><Minus /></button>}
-              <span key={m.count} className="pop flex-1 text-center text-2xl font-extrabold tabular-nums text-amber-400">{m.count} порц.<small className="block text-sm text-slate-300">{m.ml || 0} мл{m.water ? ` · 💧${m.water}` : ''}</small></span>
+              <span className="flex-1 text-center">
+                <span key={stat(m, pick.drink).count} className="pop block text-lg font-extrabold tabular-nums text-amber-400">
+                  {canEdit ? `${icon(pick.drink)} ${text(stat(m, pick.drink))}` : `${view === 'all' ? '' : icon(view)} ${text(stat(m, view))}`}
+                </span>
+                {(canEdit || view !== 'all') && <small className="block text-slate-300">Всього: {text(stat(m, 'all'))}</small>}
+              </span>
               {canEdit && <button aria-label="Плюс одна чарка" onClick={(e) => plus(m, e)}
                 className="flex h-14 w-24 items-center justify-center rounded-xl bg-red-600"><Plus size={30} /></button>}
             </div>
@@ -206,7 +230,7 @@ function TableView({ id, back }) {
         <button onClick={() => setModal({ add: true })} className="flex h-14 flex-1 items-center justify-center gap-2 rounded-xl border border-amber-400 text-amber-300">
           <UserPlus size={20} /> Додати учасника
         </button>
-        <button disabled={!members.some((m) => m.count || m.water)} className="flex h-14 items-center gap-2 rounded-xl px-3 text-slate-300 disabled:opacity-30"
+        <button disabled={!members.some((m) => stat(m, 'all').count || stat(m, 'water').count)} className="flex h-14 items-center gap-2 rounded-xl px-3 text-slate-300 disabled:opacity-30"
           onClick={async () => (await ask('Обнулити всі лічильники?')) && act({ type: 'reset' })}>
           <RotateCcw size={18} /> Скинути застілля
         </button>
