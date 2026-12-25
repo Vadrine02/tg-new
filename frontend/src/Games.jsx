@@ -3,6 +3,7 @@ import WebApp from '@twa-dev/sdk'
 import confetti from 'canvas-confetti'
 import { X } from 'lucide-react'
 import { Backwards, HiLo, Photo } from './MoreGames.jsx'
+import { Melody, NoHands, Sapper, Stopwatch, Swap, Taste } from './PartyGames.jsx'
 
 const WORDS = ['Олів’є', 'Ялинка', 'Салют', 'Мандарини', 'Вогник', 'Шампанське', 'Куранти', 'Сніговик']
 const QUESTIONS = ['Хто першим засне?', 'Чи впаде келих?', 'Чи буде салют за вікном?', 'Хто першим напише колишнім?', 'Чи доживе олів’є до ранку?']
@@ -185,8 +186,15 @@ function Bets({ bets, setBets, members, canEdit, onPlus }) {
   )
 }
 
+const GAMES = {
+  popular: [['spy', '🕵️', 'Шпигун'], ['bets', '🕛', 'Ставки'], ['words', '🗣️', 'Навпаки'], ['photo', '📸', 'Фото'], ['hilo', '🎲', 'Більше/Менше']],
+  blitz: [['taste', '👅', 'Дегустація'], ['sapper', '💣', 'Сапер'], ['stop', '⏱️', '5.00 сек'], ['melody', '🎶', 'Емодзі'], ['hands', '🤝', 'Без рук'], ['swap', '🔄', 'Рокировка']],
+}
+
 export default function Games({ storageKey, onClose, ...props }) {
   const [tab, setTab] = useState('spy')
+  const [group, setGroup] = useState('popular')
+  const [swap, setSwap] = useState(null)
   const [data, setData] = useState(() => ({ round: null, bets: BETS, ...read(storageKey) }))
   useEffect(() => { try { localStorage.setItem(storageKey, JSON.stringify(data)) } catch {} }, [data])
   const set = (key, value) => setData((d) => ({ ...d, [key]: typeof value === 'function' ? value(d[key]) : value }))
@@ -200,10 +208,24 @@ export default function Games({ storageKey, onClose, ...props }) {
         </div>
         {props.canEdit && <p className="text-sm text-slate-300">Нараховується: {props.drinkLabel}</p>}
         <div className="grid grid-cols-2 gap-2">
-          {[['spy', '🕵️ Шпигун'], ['bets', '🕛 Ставки на 00:00'], ['words', '🗣️ Слово навпаки'], ['photo', '📸 Фото-рулетка'], ['hilo', '🎲 Більше чи Менше']].map(([key, label]) => (
-            <button key={key} aria-pressed={tab === key} className={tab === key ? red : ghost} onClick={() => setTab(key)}>{label}</button>
+          {[['popular', 'Популярні'], ['blitz', 'Бліц']].map(([key, label]) => (
+            <button key={key} aria-pressed={group === key} className={group === key ? gold : ghost}
+              onClick={() => { setGroup(key); setTab(GAMES[key][0][0]) }}>{label}</button>
           ))}
         </div>
+        <div className="grid grid-cols-3 gap-2">
+          {GAMES[group].map(([key, icon, label]) => (
+            <button key={key} aria-pressed={tab === key} onClick={() => setTab(key)}
+              className={`rounded-xl p-2 text-xs ${tab === key ? 'bg-red-600' : 'bg-[#10243d]'}`}><span className="block text-2xl">{icon}</span>{label}</button>
+          ))}
+        </div>
+        {swap && tab !== 'swap' && <p className="text-center text-amber-300">🔄 {swap.a} ⇄ {swap.b}</p>}
+        {tab === 'taste' && <Taste {...props} />}
+        {tab === 'sapper' && <Sapper {...props} />}
+        {tab === 'stop' && <Stopwatch {...props} />}
+        {tab === 'melody' && <Melody {...props} />}
+        {tab === 'hands' && <NoHands {...props} />}
+        {tab === 'swap' && <Swap {...props} swap={swap} setSwap={setSwap} />}
         {tab === 'spy' && <Spy {...props} round={data.round} set={(v) => set('round', v)} />}
         {tab === 'bets' && <Bets {...props} bets={data.bets} setBets={(v) => set('bets', v)} />}
         {tab === 'words' && <Backwards {...props} />}

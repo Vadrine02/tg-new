@@ -10,18 +10,18 @@ const TASKS = [
   'Найкрасивіший краєвид у галереї', 'Фото, де ти в дивній шапці', 'Фото з літа', 'Найстаріше селфі, яке знайдеш за 10 секунд',
   'Фото чогось святкового',
 ]
-const rnd = (a) => a[Math.floor(Math.random() * a.length)]
-const haptic = (fn) => { try { fn(WebApp.HapticFeedback) } catch {} }
-const notify = (type) => haptic((h) => h.notificationOccurred(type))
-const btn = 'min-h-12 w-full rounded-xl px-3 py-2 font-extrabold disabled:opacity-40 '
-const gold = btn + 'bg-amber-400 text-[#0b192c]'
+export const rnd = (a) => a[Math.floor(Math.random() * a.length)]
+export const haptic = (fn) => { try { fn(WebApp.HapticFeedback) } catch {} }
+export const notify = (type) => haptic((h) => h.notificationOccurred(type))
+export const btn = 'min-h-12 w-full rounded-xl px-3 py-2 font-extrabold disabled:opacity-40 '
+export const gold = btn + 'bg-amber-400 text-[#0b192c]'
 const red = btn + 'bg-red-600'
-const ghost = btn + 'border border-white/20'
-const card = 'space-y-3 rounded-2xl bg-[#10243d] p-4 text-center'
-const select = 'h-12 w-full rounded-xl bg-[#0b192c] px-3'
+export const ghost = btn + 'border border-white/20'
+export const card = 'space-y-3 rounded-2xl bg-[#10243d] p-4 text-center'
+export const select = 'h-12 w-full rounded-xl bg-[#0b192c] px-3'
 
 // одне нарахування на раунд; напій і мл додає onPlus
-function PlusButton({ id, canEdit, onPlus, label, className = red, onDone }) {
+export function PlusButton({ id, canEdit, onPlus, label, className = red, onDone }) {
   const [status, setStatus] = useState('')
   if (!canEdit) return null
   return (<>
