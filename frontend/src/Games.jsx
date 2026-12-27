@@ -4,6 +4,9 @@ import confetti from 'canvas-confetti'
 import { X } from 'lucide-react'
 import { Backwards, HiLo, Photo } from './MoreGames.jsx'
 import { Melody, NoHands, Sapper, Stopwatch, Swap, Taste } from './PartyGames.jsx'
+import DuelTab, { Online } from './Online.jsx'
+import { Myth } from './Trivia.jsx'
+import { Coin, Party, Safe } from './Extra.jsx'
 
 const WORDS = ['Олів’є', 'Ялинка', 'Салют', 'Мандарини', 'Вогник', 'Шампанське', 'Куранти', 'Сніговик']
 const QUESTIONS = ['Хто першим засне?', 'Чи впаде келих?', 'Чи буде салют за вікном?', 'Хто першим напише колишнім?', 'Чи доживе олів’є до ранку?']
@@ -187,13 +190,14 @@ function Bets({ bets, setBets, members, canEdit, onPlus }) {
 }
 
 const GAMES = {
-  popular: [['spy', '🕵️', 'Шпигун'], ['bets', '🕛', 'Ставки'], ['words', '🗣️', 'Навпаки'], ['photo', '📸', 'Фото'], ['hilo', '🎲', 'Більше/Менше']],
-  blitz: [['taste', '👅', 'Дегустація'], ['sapper', '💣', 'Сапер'], ['stop', '⏱️', '5.00 сек'], ['melody', '🎶', 'Емодзі'], ['hands', '🤝', 'Без рук'], ['swap', '🔄', 'Рокировка']],
+  duel: [['ttt', '❌', 'Хрестики'], ['checkers', '⚪', 'Шашки'], ['chess', '♟️', 'Шахи'], ['rps', '✊', 'КНП'], ['revolver', '🔫', 'Револьвер'], ['math', '🧮', 'Рахунок'], ['battleship', '🚢', 'Морський бій'], ['estimate_duel', '🎯', 'Оцінки'], ['hot_potato', '🧨', 'Картопля'], ['click_duel', '⚡', 'Клік-дуель'], ['jenga_tower', '🧱', 'Вежа'], ['fast_sort', '🔢', 'Сортування']],
+  table: [['spy', '🕵️', 'Шпигун'], ['bets', '🕛', 'Ставки'], ['bunker', '🛖', 'Бункер'], ['vote', '🗳️', 'Хто з нас'], ['myth', '🕵️', 'Фейк/правда'], ['words', '🗣️', 'Навпаки'], ['photo', '📸', 'Фото'], ['taste', '👅', 'Дегустація'], ['swap', '🔄', 'Рокировка']],
+  quick: [['hilo', '🎲', 'Більше/Менше'], ['sapper', '💣', 'Сапер'], ['stop', '⏱️', '5.00 сек'], ['melody', '🎶', 'Емодзі'], ['hands', '🤝', 'Без рук'], ['safe', '🔐', 'Сейф'], ['coin', '🪙', 'Монета']],
 }
 
 export default function Games({ storageKey, onClose, ...props }) {
   const [tab, setTab] = useState('spy')
-  const [group, setGroup] = useState('popular')
+  const [group, setGroup] = useState('table')
   const [swap, setSwap] = useState(null)
   const [data, setData] = useState(() => ({ round: null, bets: BETS, ...read(storageKey) }))
   useEffect(() => { try { localStorage.setItem(storageKey, JSON.stringify(data)) } catch {} }, [data])
@@ -207,8 +211,8 @@ export default function Games({ storageKey, onClose, ...props }) {
           <button aria-label="Закрити" onClick={onClose} className="p-3"><X /></button>
         </div>
         {props.canEdit && <p className="text-sm text-slate-300">Нараховується: {props.drinkLabel}</p>}
-        <div className="grid grid-cols-2 gap-2">
-          {[['popular', 'Популярні'], ['blitz', 'Бліц']].map(([key, label]) => (
+        <div className="grid grid-cols-3 gap-2">
+          {[['duel', 'Дуелі (2 тел.)'], ['table', 'Для столу'], ['quick', 'Швидкі']].map(([key, label]) => (
             <button key={key} aria-pressed={group === key} className={group === key ? gold : ghost}
               onClick={() => { setGroup(key); setTab(GAMES[key][0][0]) }}>{label}</button>
           ))}
@@ -220,6 +224,12 @@ export default function Games({ storageKey, onClose, ...props }) {
           ))}
         </div>
         {swap && tab !== 'swap' && <p className="text-center text-amber-300">🔄 {swap.a} ⇄ {swap.b}</p>}
+        {GAMES.duel.slice(0, 3).map(([key]) => <div key={key} hidden={tab !== key}><DuelTab {...props} type={key} active={tab === key} /></div>)}
+        {['rps', 'revolver', 'math', 'battleship', 'estimate_duel', 'hot_potato', 'click_duel', 'jenga_tower', 'fast_sort'].includes(tab) && <Online key={tab} {...props} type={tab} active />}
+        {['vote', 'bunker'].includes(tab) && <Party key={tab} {...props} kind={tab} />}
+        {tab === 'myth' && <Myth {...props} />}
+        {tab === 'safe' && <Safe {...props} />}
+        {tab === 'coin' && <Coin {...props} />}
         {tab === 'taste' && <Taste {...props} />}
         {tab === 'sapper' && <Sapper {...props} />}
         {tab === 'stop' && <Stopwatch {...props} />}

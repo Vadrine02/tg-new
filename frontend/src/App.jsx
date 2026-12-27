@@ -172,7 +172,7 @@ function TableView({ id, back }) {
       <button onClick={() => setGames(true)} disabled={!data} className="relative mt-3 h-14 w-full rounded-xl border border-amber-400 bg-[#10243d] text-lg font-extrabold text-amber-300 disabled:opacity-40">
         🎲 Ігри
       </button>
-      {games && <Games drinkLabel={drinkLabel} members={members} canEdit={canEdit} storageKey={`${me}:games:${id}`} onClose={() => setGames(false)}
+      {games && <Games net={{ api, tableId: id, userId: Number(me), drink: { drink_key: pick.drink, ml } }} drinkLabel={drinkLabel} members={members} canEdit={canEdit} storageKey={`${me}:games:${id}`} onClose={() => setGames(false)}
         onToast={toast} onPlus={(memberId) => act({ type: 'delta', id: memberId, delta: 1 })} />}
 
       {canEdit && <Picker pick={pick} setPick={setPick} ml={ml} />}
