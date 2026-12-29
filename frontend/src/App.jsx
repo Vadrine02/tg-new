@@ -3,7 +3,7 @@ import WebApp from '@twa-dev/sdk'
 import confetti from 'canvas-confetti'
 import Wheel from './Wheel.jsx'
 import Games from './Games.jsx'
-import { DEFAULTS, DRINKS, Picker, Volumes } from './Drinks.jsx'
+import { DEFAULT_ABV, DEFAULTS, DRINKS, Picker, Volumes } from './Drinks.jsx'
 import { Minus, Plus, Trash2, RotateCcw, UserPlus, Share2, Wine } from 'lucide-react'
 
 const EMOJIS = ['🎅', '🤶', '🦌', '☃️', '🎄', '🍾', '🥂', '🧝', '🐧', '🎁']
@@ -55,6 +55,7 @@ function TableView({ id, back }) {
   const [pick, setPickState] = useState(() => load(`drink:${id}`) || { drink: 'vodka', ml: null })
   const [sortBy, setSortBy] = useState('count')
   const [view, setView] = useState('all')
+  const [grams, setGrams] = useState(false)
   const setPick = (p) => { setPickState(p); save(`drink:${id}`, p) }
   const [error, setError] = useState('')
   const [modal, setModal] = useState(null)
@@ -135,8 +136,10 @@ function TableView({ id, back }) {
   const total = members.reduce((s, m) => s + (m.total_count || 0), 0)
   const totalMl = members.reduce((s, m) => s + (m.total_ml || 0), 0)
   const stat = (m, key) => key === 'all'
-    ? { count: m.total_count || 0, ml: m.total_ml || 0 }
-    : { count: m.drinks?.[key]?.count || 0, ml: m.drinks?.[key]?.ml || 0 }
+    ? { count: m.total_count || 0, ml: m.total_ml || 0, pure: m.pure_alcohol_ml || 0 }
+    : { count: m.drinks?.[key]?.count || 0, ml: m.drinks?.[key]?.ml || 0, pure: m.drinks?.[key]?.pure_alcohol_ml || 0 }
+  const spirit = (ml) => grams ? `${(ml * 0.789).toFixed(1)} г етанолу` : `${ml.toFixed(1)} мл спирту`
+  const totalPure = members.reduce((s, m) => s + (m.pure_alcohol_ml || 0), 0)
   const icon = (key) => DRINKS[key].label.split(' ')[0]
   const text = (v) => `${v.count} порц. · ${v.ml} мл`
   const volumes = data?.volumes || DEFAULTS
@@ -151,7 +154,7 @@ function TableView({ id, back }) {
       <header className="relative text-center">
         <h1 className="text-3xl text-amber-400" style={{ fontFamily: 'Lobster, cursive' }}>{data?.title || 'Завантаження…'}</h1>
         <p className="mt-3 text-7xl font-extrabold tabular-nums">{total}</p>
-        <p className="text-slate-300">порцій разом, {(totalMl / 1000).toFixed(2).replace('.', ',')} л</p>
+        <p className="text-slate-300">порцій разом, {(totalMl / 1000).toFixed(2).replace('.', ',')} л<br />Чистий спирт: {spirit(totalPure)}</p>
         {data?.role === 'viewer' && <p className="mt-2 text-sm text-slate-300">👀 Тільки перегляд</p>}
         {data?.role === 'owner' && (
           <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
@@ -176,9 +179,10 @@ function TableView({ id, back }) {
         onToast={toast} onPlus={(memberId) => act({ type: 'delta', id: memberId, delta: 1 })} />}
 
       {canEdit && <Picker pick={pick} setPick={setPick} ml={ml} />}
-      {canEdit && <Volumes volumes={volumes} onSave={(v) => request(`tables/${id}/drink-volumes`, 'PATCH', { volumes: v })} />}
-      <div className="relative mt-4 grid grid-cols-2 gap-2">
-        {[['count', 'Порції'], ['ml', 'Мілілітри']].map(([k, label]) => (
+      <Volumes volumes={volumes} abv={data?.abv || DEFAULT_ABV} canEdit={canEdit} onSave={(body) => request(`tables/${id}/drink-volumes`, 'PATCH', body)} />
+      <button onClick={() => setGrams(!grams)} className="relative mt-3 w-full rounded-lg bg-white/10 p-2 text-sm">Спирт у: {grams ? 'грамах' : 'мілілітрах'} (змінити)</button>
+      <div className="relative mt-4 grid grid-cols-3 gap-2 text-sm">
+        {[['count', 'Порції'], ['ml', 'Мілілітри'], ['pure', 'Чистий спирт']].map(([k, label]) => (
           <button key={k} aria-pressed={sortBy === k} onClick={() => setSortBy(k)} className={`rounded-lg p-2 ${sortBy === k ? 'bg-amber-400 text-[#0b192c]' : 'bg-white/10'}`}>{label}</button>
         ))}
       </div>
@@ -197,13 +201,14 @@ function TableView({ id, back }) {
             <div className="flex items-center gap-3">
               <span className="text-4xl">{m.emoji}</span>
               <span className="min-w-0 flex-1 truncate text-lg font-extrabold">
-                {stat(m, view)[sortBy] > 0 && ['🥇', '🥈', '🥉'][i]} {m.name}
+                {sortBy !== 'pure' && stat(m, view)[sortBy] > 0 && ['🥇', '🥈', '🥉'][i]} {m.name}
               </span>
               {canEdit && <button aria-label={`Видалити ${m.name}`} className="p-3 text-slate-400"
                 onClick={async () => (await ask(`Видалити ${m.name}?`)) && act({ type: 'delete', id: m.id })}>
                 <Trash2 size={18} />
               </button>}
             </div>
+            <p className="text-sm text-slate-300">🍾 {spirit(stat(m, 'all').pure)}{view !== 'all' && ` · ${icon(view)} ${spirit(stat(m, view).pure)}`}</p>
             <p className="flex flex-wrap gap-1 text-sm">
               {Object.keys(DRINKS).filter((k) => stat(m, k).count > 0).map((k) => (
                 <span key={k} className="rounded-full bg-white/10 px-2 py-1">{icon(k)} {stat(m, k).count} ({stat(m, k).ml} мл)</span>
@@ -247,6 +252,7 @@ function TableView({ id, back }) {
         </div>
       ))}
       <p className="mt-4 text-center text-sm text-slate-400">💧 Між тостами пийте воду й закушуйте</p>
+      <p className="mt-2 text-center text-xs text-slate-400">Спирт розраховано орієнтовно за обсягом і міцністю. Це не показник сп’яніння й не дозволяє визначити, чи можна сідати за кермо.</p>
 
       {canEdit && <div className="fixed inset-x-0 bottom-0 bg-[#0b192c]/90 p-4" style={{ paddingBottom: 'max(1rem, env(safe-area-inset-bottom))' }}>
         <button onClick={toast} disabled={!members.length}
