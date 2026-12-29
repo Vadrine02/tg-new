@@ -12,7 +12,7 @@ from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from sqlalchemy import (JSON, BigInteger, ForeignKey, UniqueConstraint, create_engine, delete,
+from sqlalchemy import (JSON, BigInteger, ForeignKey, UniqueConstraint, create_engine, delete, event,
                         func, inspect, select, text, update)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
@@ -28,6 +28,8 @@ db_url = re.sub(r"^postgres(ql)?://", "postgresql+psycopg://", db_url)
 DEFAULTS = {"vodka": 50, "wine": 150, "beer": 500, "cocktail": 100, "water": 0}
 Drink = Literal["vodka", "wine", "beer", "cocktail", "water"]
 Ml = Annotated[int, Field(ge=0, le=1500)]
+ABV = {"vodka": 40.0, "wine": 12.0, "beer": 5.0, "cocktail": 14.0, "water": 0.0}
+Abv = Annotated[float, Field(ge=0, le=100, allow_inf_nan=False)]
 engine = create_engine(db_url, pool_pre_ping=True)
 bot_username = ""
 
@@ -43,6 +45,7 @@ class Table(Base):
     title: Mapped[str]
     owner_id: Mapped[int] = mapped_column(BigInteger)
     drink_volumes_ml: Mapped[dict | None] = mapped_column(JSON().with_variant(JSONB, "postgresql"))
+    drink_abv_percent: Mapped[dict | None] = mapped_column(JSON().with_variant(JSONB, "postgresql"))
 
 
 class TableMember(Base):
@@ -80,7 +83,9 @@ class Pour(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     member_id: Mapped[int] = mapped_column(ForeignKey("counters.id"), index=True)
     drink_key: Mapped[str]
-    ml: Mapped[int]
+    ml: Mapped[int]  # volume_ml порції
+    abv_percent: Mapped[float | None]
+    pure_alcohol_ml: Mapped[float | None]
 
 
 class TableGame(Base):
@@ -100,12 +105,38 @@ class TableGame(Base):
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
 
 
+def abv_of(custom: dict | None) -> dict:
+    return {**ABV, **(custom or {})}
+
+
+@event.listens_for(Pour, "before_insert")
+def fix_alcohol(_, connection, pour):
+    """Міцність фіксується в порції для всіх способів нарахування."""
+    custom = connection.scalar(select(Table.drink_abv_percent).join(Member, Member.table_id == Table.id)
+                               .where(Member.id == pour.member_id))
+    pour.abv_percent = abv_of(custom)[pour.drink_key]
+    pour.pure_alcohol_ml = round(pour.ml * pour.abv_percent / 100, 2)
+
+
 def migrate():
     Base.metadata.create_all(engine)
     if "drink_volumes_ml" not in {c["name"] for c in inspect(engine).get_columns("tables")}:
         kind = "JSONB" if engine.dialect.name == "postgresql" else "JSON"
         with engine.begin() as conn:
             conn.execute(text(f"ALTER TABLE tables ADD COLUMN drink_volumes_ml {kind}"))
+    # колонки міцності для вже наявних баз
+    json_type = "JSONB" if engine.dialect.name == "postgresql" else "JSON"
+    for table, column, kind in (("tables", "drink_abv_percent", json_type),
+                                ("pours", "abv_percent", "FLOAT"), ("pours", "pure_alcohol_ml", "FLOAT")):
+        if column not in {c["name"] for c in inspect(engine).get_columns(table)}:
+            with engine.begin() as conn:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {kind}"))
+    # старі порції рахуємо за стандартною міцністю
+    with engine.begin() as conn:
+        for key, abv in ABV.items():
+            conn.execute(text("UPDATE pours SET abv_percent = :a, pure_alcohol_ml = "
+                              "round(CAST(ml * :a / 100.0 AS numeric), 2) "
+                              "WHERE drink_key = :k AND abv_percent IS NULL"), {"a": abv, "k": key})
     # старі лічильники стають порціями горілки по 50 мл
     with Session(engine) as db:
         for m in db.scalars(select(Member).where(Member.count > 0).with_for_update()):
@@ -208,7 +239,8 @@ class Action(BaseModel):
 
 
 class Volumes(BaseModel):
-    volumes: dict[Drink, Ml]
+    volumes: dict[Drink, Ml] = {}
+    abv: dict[Drink, Abv] = {}
 
 
 def volumes_of(t: Table) -> dict:
@@ -225,15 +257,16 @@ class Role(BaseModel):
 
 def state(db: Session, table_id: int, user_id: int):
     me = membership(db, table_id, user_id)
-    stats = {m.id: {"id": m.id, "name": m.name, "emoji": m.emoji, "total_count": 0, "total_ml": 0,
-                    "drinks": {k: {"count": 0, "ml": 0} for k in DEFAULTS}}
+    stats = {m.id: {"id": m.id, "name": m.name, "emoji": m.emoji, "total_count": 0, "total_ml": 0, "pure_alcohol_ml": 0,
+                    "drinks": {k: {"count": 0, "ml": 0, "pure_alcohol_ml": 0} for k in DEFAULTS}}
              for m in db.scalars(select(Member).where(Member.table_id == table_id).order_by(Member.id))}
-    rows = db.execute(select(Pour.member_id, Pour.drink_key, func.count(), func.sum(Pour.ml))
+    rows = db.execute(select(Pour.member_id, Pour.drink_key, func.count(), func.sum(Pour.ml), func.sum(Pour.pure_alcohol_ml))
                       .join(Member, Member.id == Pour.member_id).where(Member.table_id == table_id)
                       .group_by(Pour.member_id, Pour.drink_key))
-    for member_id, key, n, ml in rows:
+    for member_id, key, n, ml, pure in rows:
         m = stats[member_id]
-        m["drinks"][key] = {"count": n, "ml": ml}
+        m["drinks"][key] = {"count": n, "ml": ml, "pure_alcohol_ml": round(pure or 0, 2)}
+        m["pure_alcohol_ml"] = round(m["pure_alcohol_ml"] + (pure or 0), 2)
         if key != "water":  # вода не йде в загальний рахунок
             m["total_count"] += n
             m["total_ml"] += ml
@@ -241,6 +274,7 @@ def state(db: Session, table_id: int, user_id: int):
     return {
         "title": db.get(Table, table_id).title,
         "volumes": volumes_of(db.get(Table, table_id)),
+        "abv": abv_of(db.get(Table, table_id).drink_abv_percent),
         "role": me.role,
         "bot": bot_username,
         "members": list(stats.values()),
@@ -309,6 +343,7 @@ def set_volumes(table_id: int, body: Volumes, user=Depends(auth)):
         membership(db, table_id, user[0], "owner", "editor")
         t = db.get(Table, table_id)
         t.drink_volumes_ml = {**volumes_of(t), **body.volumes}
+        t.drink_abv_percent = {**abv_of(t.drink_abv_percent), **body.abv}
         db.commit()
         return state(db, table_id, user[0])
 
